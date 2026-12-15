@@ -3,6 +3,8 @@
 Ambient light for MediaTek Google TVs, driving a WLED strip. No camera: the picture comes from the TV's own
 capture tool.
 
+<img src="docs/picture.png" width="49%"> <img src="docs/strip.png" width="49%">
+
 ## How it works
 
 - The app connects to the TV's own ADB (127.0.0.1:5555) and starts `Grabber` as the shell user.
@@ -26,3 +28,8 @@ capture tool.
 ```
 
 Needs JDK 17 and the Android NDK (29).
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md). Free for personal and other noncommercial use, including changes.
+Commercial use or sale is not allowed.
