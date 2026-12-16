@@ -5,6 +5,20 @@ capture tool.
 
 <img src="docs/picture.png" width="49%"> <img src="docs/strip.png" width="49%">
 
+## Which TVs
+
+It needs a Google TV or Android TV on a MediaTek chip that ships MediaTek's capture tool. Check with:
+
+```bash
+adb shell ls /vendor/bin/CaptureCmd.bin
+```
+
+- **Tested:** Hisense 65" Google TV, Android 14.
+- **Likely:** Hisense, TCL, Xiaomi and Toshiba Google TV / Android TV models from about 2021 on, which mostly use
+  MediaTek chips. Some Sony Bravia and Sharp models use MediaTek too.
+- **Won't work:** TVs that don't run Android (Samsung Tizen, LG webOS, Roku, Hisense VIDAA) and
+  Android TVs on other chips (Nvidia Shield, Amlogic or Realtek boxes).
+
 ## How it works
 
 - The app connects to the TV's own ADB (127.0.0.1:5555) and starts `Grabber` as the shell user.
