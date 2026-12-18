@@ -1,14 +1,15 @@
 package app.halo
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScanTest {
-    private fun frame(bars: Int, colour: Int = 0x808080): ByteArray {
+    private fun frame(bars: Int, colour: Int = 0x808080, bottom: Int = bars): ByteArray {
         val px = ByteArray(FRAME_BYTES)
-        for (y in bars until H - bars) for (x in 0 until W) {
+        for (y in bars until H - bottom) for (x in 0 until W) {
             val o = (y * W + x) * 4
             px[o] = colour.toByte(); px[o + 1] = (colour shr 8).toByte(); px[o + 2] = (colour shr 16).toByte()
         }
@@ -19,16 +20,29 @@ class ScanTest {
         val f = BarFinder()
         repeat(BarFinder.GROW_FRAMES - 1) { assertFalse(f.update(frame(9))) }
         assertTrue(f.update(frame(9)))
-        assertEquals(9, f.rows)
+        assertEquals(9, f.top)
         f.update(frame(0))
         assertTrue(f.update(frame(0)))
-        assertEquals(0, f.rows)
+        assertEquals(0, f.top)
+    }
+
+    @Test fun barOnOneSideOnly() {
+        val f = BarFinder()
+        repeat(BarFinder.GROW_FRAMES) { f.update(frame(3, bottom = 0)) }
+        assertArrayEquals(intArrayOf(0, 3, W, H), f.area())
+    }
+
+    @Test fun darkSkyIsNotABar() {
+        val f = BarFinder()
+        repeat(BarFinder.GROW_FRAMES) { f.update(frame(30, bottom = 0)) }
+        assertEquals(H * BarFinder.SLACK / 100, f.top)
+        assertEquals(0, f.bottom)
     }
 
     @Test fun blackFrameChangesNothing() {
         val f = BarFinder()
         repeat(100) { f.update(ByteArray(FRAME_BYTES)) }
-        assertEquals(0, f.rows)
+        assertEquals(0, f.top)
     }
 
     @Test fun averagesBoxes() {

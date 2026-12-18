@@ -8,32 +8,35 @@ const val FRAME_BYTES = W * H * 4
 /**
  * Finds black bars (letterbox above and below, pillarbox left and right) so the LEDs follow the picture,
  * not the bars. Bars grow only after they have been there for a while, and shrink at once when the picture
- * reaches into them.
+ * reaches into them. Each side is measured on its own: some players don't centre the picture.
  */
 class BarFinder {
-    private val y = Axis()
-    private val x = Axis()
-    val rows get() = y.value
-    val cols get() = x.value
+    private val topBar = Bar()
+    private val bottomBar = Bar()
+    private val leftBar = Bar()
+    private val rightBar = Bar()
+    val top get() = topBar.value
+    val bottom get() = bottomBar.value
+    val left get() = leftBar.value
+    val right get() = rightBar.value
 
     /** Returns true when the content area changed. */
     fun update(px: ByteArray): Boolean {
-        val a = y.feed(edge(px, horizontal = true))
-        val b = x.feed(edge(px, horizontal = false))
+        val a = feed(px, true, topBar, bottomBar)
+        val b = feed(px, false, leftBar, rightBar)
         return a || b
     }
 
     /** The content area: x0, y0, x1, y1. */
-    fun area() = intArrayOf(cols, rows, W - cols, H - rows)
+    fun area() = intArrayOf(left, top, W - right, H - bottom)
 
-    /** Bar size on one axis, changed only after the new size has been seen for several frames in a row. */
-    private class Axis {
+    /** Bar size on one side, changed only after the new size has been seen for several frames in a row. */
+    private class Bar {
         var value = 0; private set
         private var target = 0
         private var streak = 0
 
-        fun feed(seen: Int?): Boolean {
-            if (seen == null) return false
+        fun feed(seen: Int): Boolean {
             if (seen == value) { streak = 0; return false }
             val growing = seen > value
             if (streak > 0 && growing == (target > value)) {
@@ -52,20 +55,24 @@ class BarFinder {
     }
 
     /**
-     * Bar size on one axis: dark lines counted in from both edges, the smaller side (bars are symmetric).
-     * Null when the whole frame is dark: nothing to learn from it.
+     * Counts dark lines in from two opposite edges. The sides may differ by [SLACK] of the axis at most, so a
+     * dark sky isn't taken for a bar. An all-dark frame is skipped: nothing to learn from it.
      */
-    private fun edge(px: ByteArray, horizontal: Boolean): Int? {
+    private fun feed(px: ByteArray, horizontal: Boolean, first: Bar, second: Bar): Boolean {
         val lines = if (horizontal) H else W
         val limit = if (horizontal) H * 30 / 100 else W * 20 / 100
         var a = 0
         while (a < lines && dark(px, a, horizontal)) a++
-        if (a == lines) return null
+        if (a == lines) return false
         var b = 0
         while (b < lines && dark(px, lines - 1 - b, horizontal)) b++
-        val bars = minOf(a, b)
-        return if (bars <= 1) 0 else minOf(bars, limit)
+        val most = minOf(limit, minOf(a, b) + lines * SLACK / 100)
+        val x = first.feed(size(a, most))
+        val y = second.feed(size(b, most))
+        return x || y
     }
+
+    private fun size(dark: Int, most: Int) = if (dark <= 1) 0 else minOf(dark, most)
 
     private fun dark(px: ByteArray, line: Int, horizontal: Boolean): Boolean {
         val len = if (horizontal) W else H
@@ -80,6 +87,7 @@ class BarFinder {
 
     companion object {
         const val DARK = 24
+        const val SLACK = 8
         const val GROW_FRAMES = 30
         const val SHRINK_FRAMES = 2
     }

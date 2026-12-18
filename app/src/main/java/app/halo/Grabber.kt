@@ -215,7 +215,7 @@ object Grabber {
         while (true) {
             Thread.sleep(1000)
             val now = frames
-            say("I fps=${now - seen} mode=$mode bars=${picture.bars.rows},${picture.bars.cols}")
+            say("I fps=${now - seen} mode=$mode bars=${picture.bars.run { "$top,$bottom,$left,$right" }}")
             seen = now
         }
     }
