@@ -109,9 +109,9 @@ private fun App() {
                     onRight = { set { it.copy(speed = Speed.entries[minOf(Speed.entries.size - 1, it.speed.ordinal + 1)]) } })
             }
             item {
-                SettingRow("Brightness", "${c.brightness}%",
-                    onLeft = { set { it.copy(brightness = (it.brightness - 10).coerceAtLeast(10)) } },
-                    onRight = { set { it.copy(brightness = (it.brightness + 10).coerceAtMost(100)) } })
+                SettingRow("Brightness", "${c.brightness}%", hint = "Above 100% boosts dim pictures",
+                    onLeft = { set { it.copy(brightness = BRIGHTNESS.lastOrNull { b -> b < it.brightness } ?: BRIGHTNESS.first()) } },
+                    onRight = { set { it.copy(brightness = BRIGHTNESS.firstOrNull { b -> b > it.brightness } ?: BRIGHTNESS.last()) } })
             }
             item {
                 SettingRow("White balance", c.whiteLabel, hint = "Cooler if whites look yellow",

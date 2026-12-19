@@ -44,16 +44,23 @@ class Smoother(size: Int) {
     }
 
     /**
-     * Colour [i] for the strip: gamma-corrected, then scaled per channel by [gains] (brightness and white balance). The picture is gamma-encoded but LEDs are
-     * linear, and WLED skips its own gamma for live data, so without this dark scenes (video black is about
-     * 16, dark shadows 20-40) would still glow.
+     * Colour [i] for the strip: gamma-corrected, then scaled per channel by [gains] (brightness and white
+     * balance). The picture is gamma-encoded but LEDs are linear, and WLED skips its own gamma for live data,
+     * so without this dark scenes would still glow. Near-black is off at any brightness, and a colour too
+     * bright for the LED is scaled down as a whole, so its hue stays the same.
      */
     fun rgb(i: Int, gains: FloatArray, out: ByteArray, at: Int) {
-        for (c in 0 until 3) {
-            val v = GAMMA[value[i * 3 + c].coerceIn(0f, 255f).toInt()] * gains[c]
-            out[at + c] = (if (v < 1f) 0 else (v + 0.5f).toInt().coerceAtMost(255)).toByte()
-        }
+        val r = level(i * 3); val g = level(i * 3 + 1); val b = level(i * 3 + 2)
+        val peak = maxOf(r * gains[0], g * gains[1], b * gains[2])
+        val scale = if (maxOf(r, g, b) < 1f) 0f else if (peak > 255f) 255f / peak else 1f
+        out[at] = toByte(r * gains[0] * scale)
+        out[at + 1] = toByte(g * gains[1] * scale)
+        out[at + 2] = toByte(b * gains[2] * scale)
     }
+
+    private fun level(at: Int) = GAMMA[value[at].coerceIn(0f, 255f).toInt()]
+
+    private fun toByte(v: Float) = (if (v < 1f) 0 else (v + 0.5f).toInt().coerceAtMost(255)).toByte()
 
     fun colour(i: Int): Int =
         (value[i * 3].toInt() shl 16) or (value[i * 3 + 1].toInt() shl 8) or value[i * 3 + 2].toInt()

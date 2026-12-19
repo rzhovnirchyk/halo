@@ -17,6 +17,9 @@ enum class Speed(val label: String, val riseMs: Int, val fallMs: Int) {
 /** Edge depth choices, in percent of the picture's height. */
 val DEPTHS = listOf(2, 4, 6, 8, 10, 12, 15)
 
+/** Brightness choices, in percent. Above 100 boosts the picture's own level. */
+val BRIGHTNESS = (10..100 step 10) + (125..300 step 25)
+
 const val WHITE_MIN = -3
 const val WHITE_MAX = 6
 
@@ -81,7 +84,7 @@ object Store {
             clockwise = p.getBoolean("clockwise", d.clockwise),
             shift = p.getInt("shift", d.shift),
             speed = enumOr(p.getString("speed", null), d.speed),
-            brightness = p.getInt("brightness", d.brightness),
+            brightness = p.getInt("brightness", d.brightness).coerceIn(BRIGHTNESS.first(), BRIGHTNESS.last()),
             depth = p.getInt("depth", d.depth).coerceIn(DEPTHS.first(), DEPTHS.last()),
             subtitles = p.getBoolean("subtitles", d.subtitles),
             white = p.getInt("white", d.white).coerceIn(WHITE_MIN, WHITE_MAX),

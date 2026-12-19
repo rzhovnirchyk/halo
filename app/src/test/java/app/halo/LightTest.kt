@@ -40,6 +40,32 @@ class GammaTest {
     }
 }
 
+class BoostTest {
+    private fun out(colour: Int, brightness: Int): List<Int> {
+        val s = Smoother(1)
+        s.setTarget(intArrayOf(colour))
+        repeat(300) { s.step(16.7f, Speed.FAST) }
+        val b = ByteArray(3)
+        s.rgb(0, Config(brightness = brightness).gains(), b, 0)
+        return b.map { it.toInt() and 255 }
+    }
+
+    @Test fun blackStaysOff() {
+        assertEquals(listOf(0, 0, 0), out(0x000000, 300))
+        assertEquals(listOf(0, 0, 0), out(0x101010, 300))
+    }
+
+    @Test fun midtonesGetBrighter() {
+        val plain = out(0x646464, 100)[0]
+        assertEquals(plain * 3f, out(0x646464, 300)[0].toFloat(), 2f)
+    }
+
+    @Test fun hueKeptAtTheLimit() {
+        val (r, g, b) = out(0xFF8000, 100)
+        assertEquals(listOf(r, g, b), out(0xFF8000, 300))
+    }
+}
+
 class WhiteTest {
     @Test fun coolerCutsRedMostAndKeepsBlue() {
         val g = Config(white = 4).gains()
