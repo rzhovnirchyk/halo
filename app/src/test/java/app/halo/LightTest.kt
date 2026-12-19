@@ -48,3 +48,10 @@ class WhiteTest {
         assert(w[2] < w[1] && w[0] == 1f)
     }
 }
+
+class RetryTest {
+    @Test fun slowsDownWhileFailing() {
+        assertEquals(listOf(3000L, 3000L, 6000L, 12000L), (0..3).map { retryDelayMs(it) })
+        assertEquals(60_000L, retryDelayMs(50))
+    }
+}

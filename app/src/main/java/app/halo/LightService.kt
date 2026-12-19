@@ -95,7 +95,10 @@ class LightService : Service() {
 
     private suspend fun capture(c: Config) {
         delay(600) // settings often change several times in a row (LED counts held down on the remote)
+        var failures = 0
         while (scope.isActive) {
+            capturing = false
+            var worked = false
             try {
                 Live.status.value = Status("Connecting… allow USB debugging on the TV if asked")
                 val dadb = runInterruptible(Dispatchers.IO) { adb.connect() }
@@ -135,6 +138,7 @@ class LightService : Service() {
                             while (true) handle(stream.source.readUtf8Line() ?: break, c.sides.total)
                         }
                     } finally {
+                        worked = capturing
                         coroutineContext.cancelChildren()
                     }
                 }
@@ -144,7 +148,8 @@ class LightService : Service() {
                 Live.status.value = Status("Can't reach the TV's ADB: ${e.message ?: e.javaClass.simpleName}", problem = true)
             }
             capturing = false
-            delay(3000)
+            failures = if (worked) 0 else failures + 1
+            delay(retryDelayMs(failures))
         }
     }
 
@@ -268,3 +273,6 @@ class BootReceiver : BroadcastReceiver() {
         if (Store.config.value.on) LightService.start(context)
     }
 }
+
+/** Pause before the next try: 3 s, doubling up to a minute while capture keeps failing, to spare the TV. */
+internal fun retryDelayMs(failures: Int): Long = minOf(60_000L, 3000L shl (failures - 1).coerceIn(0, 5))

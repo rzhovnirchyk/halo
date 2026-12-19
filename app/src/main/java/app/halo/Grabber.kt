@@ -4,6 +4,8 @@ import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.ZipFile
@@ -40,11 +42,14 @@ object Grabber {
     private const val TOOL_ARGS = "-m 0 -p 10 -f 2 -O $W,$H -S 0"
     private const val SHOT_WORKERS = 3
     private const val SHOT_STAGGER_MS = 90L
+    private const val CLOSE_WAIT_MS = 3000L
+    private const val FAILED_WAIT_MS = 30_000L
     private const val RETRY_STREAM_NS = 60_000_000_000L
 
     @Volatile private var mode = "starting"
     @Volatile private var frames = 0
-    private val children = mutableListOf<Process>()
+    /** The shells that run the tool once per frame. Safe to kill: the tool run they started still finishes. */
+    private val loops = mutableListOf<Process>()
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -54,7 +59,7 @@ object Grabber {
         val subtitles = n.getOrElse(5) { 0 } == 1
         File(DIR).mkdirs()
         stopPrevious()
-        Runtime.getRuntime().addShutdownHook(Thread { synchronized(children) { children.forEach { it.destroyForcibly() } } })
+        Runtime.getRuntime().addShutdownHook(Thread { synchronized(loops) { loops.forEach { it.destroyForcibly() } } })
         if (!File(TOOL).exists()) {
             say("X This TV has no supported capture tool")
             exitProcess(2)
@@ -78,7 +83,7 @@ object Grabber {
                 var misses = 0
                 while (misses < 3) {
                     mode = "stream"
-                    if (stream(lib, onFrame) > 0) misses = 0 else misses++
+                    if (stream(lib, onFrame) > 0) misses = 0 else Thread.sleep(1000L * ++misses)
                 }
             }
             // Streaming doesn't work right now (after a reboot the capture service can take a while to come up):
@@ -87,7 +92,13 @@ object Grabber {
         }
     }
 
-    /** One run of the tool with the library preloaded; returns how many frames it gave. */
+    /**
+     * One run of the tool with the library preloaded; returns how many frames it gave.
+     *
+     * The capture service has 32 slots and frees one only when the tool closes it, so a killed tool uses its slot
+     * up until the TV restarts. The tool is therefore never killed: closing our end of the pipe makes the library
+     * stop the loop, and the tool then closes its slot and exits by itself. The same happens when this helper dies.
+     */
     private fun stream(lib: String, onFrame: (ByteArray) -> Unit): Int {
         File(DIR, "s").mkdirs()
         val p = start(
@@ -96,30 +107,30 @@ object Grabber {
         )
         val got = AtomicInteger()
         val last = AtomicLong(System.nanoTime())
-        val dog = thread(isDaemon = true, name = "watchdog") {
+        val stopped = AtomicBoolean()
+        val reader = thread(isDaemon = true, name = "stream") {
+            val frame = ByteArray(FRAME_BYTES)
             try {
-                while (true) {
-                    Thread.sleep(500)
-                    val limit = if (got.get() == 0) 5_000_000_000L else 2_000_000_000L
-                    if (System.nanoTime() - last.get() > limit) { p.destroyForcibly(); return@thread }
+                DataInputStream(BufferedInputStream(p.inputStream, FRAME_BYTES * 2)).use { input ->
+                    while (!stopped.get()) {
+                        input.readFully(frame)
+                        if (stopped.get()) break
+                        last.set(System.nanoTime())
+                        got.incrementAndGet()
+                        onFrame(frame)
+                    }
                 }
-            } catch (_: InterruptedException) {
+            } catch (_: IOException) {
             }
         }
-        val input = DataInputStream(BufferedInputStream(p.inputStream, FRAME_BYTES * 2))
-        val frame = ByteArray(FRAME_BYTES)
-        try {
-            while (true) {
-                input.readFully(frame)
-                last.set(System.nanoTime())
-                got.incrementAndGet()
-                onFrame(frame)
-            }
-        } catch (_: IOException) {
+        while (reader.isAlive) {
+            reader.join(500)
+            val limit = if (got.get() == 0) 5_000_000_000L else 2_000_000_000L
+            if (System.nanoTime() - last.get() > limit) break
         }
-        dog.interrupt()
-        p.destroyForcibly()
-        forget(p)
+        // A stuck tool is left alone: if it wakes up, the reader closes the pipe at its next frame.
+        stopped.set(true)
+        if (!reader.isAlive) p.waitFor(CLOSE_WAIT_MS, TimeUnit.MILLISECONDS)
         return got.get()
     }
 
@@ -136,8 +147,10 @@ object Grabber {
                 val dir = File(DIR, "w$i").apply { mkdirs() }
                 val p = start(
                     "cd $DIR; while kill -0 \$PPID 2>/dev/null; do " +
-                        "$run $TOOL_ARGS -d ${dir.path} </dev/null >/dev/null 2>&1; echo \$?; done",
+                        "$run $TOOL_ARGS -d ${dir.path} </dev/null >/dev/null 2>&1; c=\$?; echo \$c; " +
+                        "[ \$c = 0 ] || sleep 1; done",
                 )
+                synchronized(loops) { loops += p }
                 thread(isDaemon = true, name = "shot$i") {
                     val lines = p.inputStream.bufferedReader()
                     val frame = ByteArray(FRAME_BYTES)
@@ -153,18 +166,18 @@ object Grabber {
                 }
                 p
             }
-            // A preloaded copy that keeps failing: drop the library and use the tool as it is.
+            // Keeps failing: without the library next, and after that a long pause.
             while (System.nanoTime() < untilNs) {
                 Thread.sleep(1000)
                 val broken = synchronized(ok) { ok[0] == 0 && bad[0] >= 6 }
-                if (broken && preload != null) break
+                if (broken) break
                 if (workers.none { it.isAlive }) break
             }
-            workers.forEach { it.destroyForcibly(); forget(it) }
+            workers.forEach { it.destroyForcibly(); synchronized(loops) { loops -= it } }
             if (System.nanoTime() >= untilNs) return
             if (preload == null) {
                 say("X Capture keeps failing")
-                Thread.sleep(5000)
+                Thread.sleep(FAILED_WAIT_MS)
             }
             preload = null
         }
@@ -191,11 +204,8 @@ object Grabber {
     private fun start(script: String): Process {
         val p = ProcessBuilder("sh", "-c", script).redirectErrorStream(false).start()
         p.outputStream.close()
-        synchronized(children) { children += p }
         return p
     }
-
-    private fun forget(p: Process) = synchronized(children) { children -= p }
 
     /** Ends a helper left over from an earlier run. */
     private fun stopPrevious() {
@@ -263,7 +273,7 @@ object Grabber {
         synchronized(System.out) {
             System.out.println(text)
             System.out.flush()
-            // The app closed the connection: stop, which also ends the capture processes.
+            // The app closed the connection: stop. The capture tool sees its pipe close and exits too.
             if (System.out.checkError()) exitProcess(0)
         }
     }
