@@ -1,5 +1,7 @@
 package app.halo
 
+import kotlin.math.abs
+
 /** Frames from the TV's capture tool: [W] x [H] pixels, 4 bytes each in B, G, R, A order. */
 const val W = 128
 const val H = 72
@@ -7,8 +9,10 @@ const val FRAME_BYTES = W * H * 4
 
 /**
  * Finds black bars (letterbox above and below, pillarbox left and right) so the LEDs follow the picture,
- * not the bars. Bars grow only after they have been there for a while, and shrink at once when the picture
- * reaches into them. Each side is measured on its own: some players don't centre the picture.
+ * not the bars. A bar is black and ends in a straight edge: the picture next to it is lit along most of the line.
+ * Dark scenes have no such edge, so they neither add nor remove bars. Bars grow only after they have been there
+ * for a while, and shrink at once when the picture reaches into them. Each side is measured on its own: some
+ * players don't centre the picture.
  */
 class BarFinder {
     private val topBar = Bar()
@@ -30,65 +34,88 @@ class BarFinder {
     /** The content area: x0, y0, x1, y1. */
     fun area() = intArrayOf(left, top, W - right, H - bottom)
 
-    /** Bar size on one side, changed only after the new size has been seen for several frames in a row. */
+    /** What one side looks like: [dark] lines before anything is lit, [picture] lines before a mostly lit one. */
+    private class Edge(val dark: Int, val picture: Int) {
+        /** The dark part ends in a straight edge; one blended line in between is fine. */
+        val straight get() = picture - dark <= 1
+        /** Where the picture starts. Subtitles and logos inside a bar don't count, unless they touch the edge. */
+        val reach get() = if (dark <= 1) 0 else picture
+    }
+
+    /** Bar size on one side, changed only after the new size has been seen for several frames. */
     private class Bar {
         var value = 0; private set
         private var target = 0
-        private var streak = 0
+        private var growing = 0
+        private var shrinking = 0
 
-        fun feed(seen: Int): Boolean {
-            if (seen == value) { streak = 0; return false }
-            val growing = seen > value
-            if (streak > 0 && growing == (target > value)) {
-                // Keep the smallest size seen: never cut off picture.
-                target = minOf(target, seen)
-                streak++
-            } else {
-                target = seen
-                streak = 1
+        /** [isBar]: the dark part of this frame can be a bar. */
+        fun feed(edge: Edge, isBar: Boolean): Boolean {
+            if (edge.reach <= value) growing = 0
+            if (edge.reach < value) {
+                if (++shrinking < SHRINK_FRAMES) return false
+                value = edge.reach
+                shrinking = 0
+                return true
             }
-            if (streak < if (growing) GROW_FRAMES else SHRINK_FRAMES) return false
+            shrinking = 0
+            if (!isBar || edge.dark <= maxOf(value, 1)) return false
+            // Keep the smallest size seen: never cut off picture.
+            target = if (growing == 0) edge.dark else minOf(target, edge.dark)
+            if (++growing < GROW_FRAMES) return false
             value = target
-            streak = 0
+            growing = 0
             return true
         }
     }
 
     /**
-     * Counts dark lines in from two opposite edges. The sides may differ by [SLACK] of the axis at most, so a
-     * dark sky isn't taken for a bar. An all-dark frame is skipped: nothing to learn from it.
+     * Measures two opposite sides. They may differ by [SLACK] of the axis at most, so a black sky isn't taken for
+     * a bar. An all-dark frame is skipped: nothing to learn from it.
      */
     private fun feed(px: ByteArray, horizontal: Boolean, first: Bar, second: Bar): Boolean {
         val lines = if (horizontal) H else W
         val limit = if (horizontal) H * 30 / 100 else W * 20 / 100
-        var a = 0
-        while (a < lines && dark(px, a, horizontal)) a++
-        if (a == lines) return false
-        var b = 0
-        while (b < lines && dark(px, lines - 1 - b, horizontal)) b++
-        val most = minOf(limit, minOf(a, b) + lines * SLACK / 100)
-        val x = first.feed(size(a, most))
-        val y = second.feed(size(b, most))
+        val a = edge(px, horizontal, fromEnd = false)
+        if (a.dark == lines) return false
+        val b = edge(px, horizontal, fromEnd = true)
+        val bars = a.straight && b.straight && maxOf(a.dark, b.dark) <= limit &&
+            abs(a.dark - b.dark) <= lines * SLACK / 100
+        val x = first.feed(a, bars)
+        val y = second.feed(b, bars)
         return x || y
     }
 
-    private fun size(dark: Int, most: Int) = if (dark <= 1) 0 else minOf(dark, most)
+    private fun edge(px: ByteArray, horizontal: Boolean, fromEnd: Boolean): Edge {
+        val lines = if (horizontal) H else W
+        val len = if (horizontal) W else H
+        var dark = -1
+        for (i in 0 until lines) {
+            val lit = lit(px, if (fromEnd) lines - 1 - i else i, horizontal)
+            if (dark < 0 && lit > len / 50) dark = i
+            if (lit >= len / 2) return Edge(dark, i)
+        }
+        return Edge(if (dark < 0) lines else dark, lines)
+    }
 
-    private fun dark(px: ByteArray, line: Int, horizontal: Boolean): Boolean {
+    /** How many pixels in this line aren't black. */
+    private fun lit(px: ByteArray, line: Int, horizontal: Boolean): Int {
         val len = if (horizontal) W else H
         var lit = 0
         for (i in 0 until len) {
             val o = if (horizontal) (line * W + i) * 4 else (i * W + line) * 4
             val m = maxOf(px[o].toInt() and 255, px[o + 1].toInt() and 255, px[o + 2].toInt() and 255)
-            if (m > DARK && ++lit > len / 50) return false
+            if (m > DARK) lit++
         }
-        return true
+        return lit
     }
 
     companion object {
-        const val DARK = 24
+        /** Bars are black, 0 plus some noise; dark greys above this are picture. */
+        const val DARK = 10
         const val SLACK = 8
-        const val GROW_FRAMES = 30
+        /** 2.5 s at 60 fps. */
+        const val GROW_FRAMES = 150
         const val SHRINK_FRAMES = 2
     }
 }
