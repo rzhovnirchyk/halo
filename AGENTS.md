@@ -44,4 +44,7 @@ after a client that died. When they run out, every capture fails with `INVALID_C
 ## Black bars
 
 Each side is measured separately: some players (Stremio) leave a bar only at the top. Opposite sides may differ by 8%
-at most, so a dark sky isn't taken for a bar.
+at most, so a black sky isn't taken for a bar.
+
+A bar must be black and end in a straight, mostly lit edge. Dark scenes and subtitles inside a bar have no such edge, so
+they don't change the bars.
